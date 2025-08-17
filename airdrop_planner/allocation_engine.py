@@ -1864,6 +1864,9 @@ class AllocationEngine:
                     tier.est_value_per_user = round(tier.tokens_per_user * self.token_config.token_price, 2)
                     surplus -= users_to_remove * tier.tokens_per_user
         
+        # Handle remaining tokens: if unallocated > 2000, add users to lowest tier
+        current_allocation = self._handle_remaining_tokens(current_allocation, target_tokens)
+        
         # Create final result
         total_users = sum(tier.recipients for tier in current_allocation)
         total_tokens = sum(tier.total_tokens for tier in current_allocation)
