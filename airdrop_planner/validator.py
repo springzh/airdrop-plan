@@ -77,16 +77,16 @@ class Validator:
         return True, None
     
     @staticmethod
-    def validate_minimum_allocation(
-        min_allocation: float, 
+    def validate_last_tier_allocation(
+        last_tier_allocation: float, 
         total_allocation: int = None,
         max_users: int = None
     ) -> Tuple[bool, Optional[str]]:
         """
-        Validate minimum allocation constraint can be satisfied.
+        Validate fixed last tier allocation constraint can be satisfied.
         
         Args:
-            min_allocation: Minimum tokens per user
+            last_tier_allocation: Fixed token amount for last tier users
             total_allocation: Total tokens available (defaults to 5M)
             max_users: Maximum number of users
             
@@ -97,28 +97,35 @@ class Validator:
             total_allocation = Validator.TOTAL_ALLOCATION
         
         # Type validation
-        if not isinstance(min_allocation, (int, float)):
-            return False, f"Minimum allocation must be a number, got {type(min_allocation).__name__}"
+        if not isinstance(last_tier_allocation, (int, float)):
+            return False, f"Last tier allocation must be a number, got {type(last_tier_allocation).__name__}"
         
         # Positive value validation
-        if min_allocation <= 0:
-            return False, f"Minimum allocation must be positive, got {min_allocation}"
+        if last_tier_allocation <= 0:
+            return False, f"Last tier allocation must be positive, got {last_tier_allocation}"
         
-        # Basic feasibility check - if everyone got minimum allocation
+        # Feasibility check - account for tier distribution
         if max_users is not None:
-            theoretical_minimum_needed = min_allocation * max_users
-            if theoretical_minimum_needed > total_allocation:
+            # Estimate actual needed considering tier structure
+            # Last tier users typically get 30-40% of total users
+            estimated_last_tier_users = max_users * 0.4  # Conservative estimate
+            estimated_tokens_needed = last_tier_allocation * estimated_last_tier_users
+            
+            # Add buffer for other tiers getting more tokens
+            estimated_tokens_needed *= 2.0  # 100% buffer for higher tiers
+            
+            if estimated_tokens_needed > total_allocation:
                 return False, (
-                    f"Minimum allocation ({min_allocation} tokens/user) cannot be satisfied "
+                    f"Fixed last tier allocation ({last_tier_allocation} tokens/user) cannot be satisfied "
                     f"with {max_users} users and {total_allocation:,} total tokens. "
-                    f"Would need at least {theoretical_minimum_needed:,.1f} tokens."
+                    f"Estimated minimum needed: {estimated_tokens_needed:,.1f} tokens."
                 )
         
         # Reasonable allocation check (not too high relative to total)
         max_reasonable_per_user = total_allocation / Validator.TIER_1_USERS  # If all went to Tier 1
-        if min_allocation > max_reasonable_per_user:
+        if last_tier_allocation > max_reasonable_per_user:
             return False, (
-                f"Minimum allocation ({min_allocation} tokens/user) is unreasonably high. "
+                f"Fixed last tier allocation ({last_tier_allocation} tokens/user) is unreasonably high. "
                 f"Maximum reasonable allocation is approximately {max_reasonable_per_user:.1f} tokens/user."
             )
         
@@ -129,7 +136,7 @@ class Validator:
         tiers: int, 
         min_users: int, 
         max_users: int, 
-        min_allocation: float
+        last_tier_allocation: float
     ) -> Tuple[bool, Optional[str]]:
         """
         Validate all input parameters together for consistency.
@@ -138,7 +145,7 @@ class Validator:
             tiers: Number of tiers
             min_users: Minimum user count
             max_users: Maximum user count
-            min_allocation: Minimum tokens per user
+            last_tier_allocation: Fixed token amount for last tier users
             
         Returns:
             Tuple of (is_valid, error_message)
@@ -152,9 +159,9 @@ class Validator:
         if not is_valid:
             return False, f"User range validation failed: {error}"
         
-        is_valid, error = Validator.validate_minimum_allocation(min_allocation, max_users=max_users)
+        is_valid, error = Validator.validate_last_tier_allocation(last_tier_allocation, max_users=max_users)
         if not is_valid:
-            return False, f"Minimum allocation validation failed: {error}"
+            return False, f"Last tier allocation validation failed: {error}"
         
         # Cross-parameter validation
         # Check if we can reasonably distribute users across tiers

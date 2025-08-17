@@ -20,8 +20,8 @@ def parse_arguments() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python -m airdrop_planner --tiers 6 --min-users 50000 --max-users 80000 --min-allocation 100
-  python -m airdrop_planner --tiers 4 --min-users 30000 --max-users 50000 --min-allocation 50
+  python -m airdrop_planner --tiers 6 --min-users 50000 --max-users 80000 --min-allocation 20
+  python -m airdrop_planner --tiers 4 --min-users 30000 --max-users 50000 --min-allocation 15 --min-tier-1-tokens 600
         """
     )
     
@@ -50,7 +50,40 @@ Examples:
         "--min-allocation",
         type=float,
         required=True,
-        help="Minimum token allocation for lowest tier users"
+        help="Fixed token amount for last tier users (e.g., if you input 20 with 6 tiers, all Tier 6 users get exactly 20 tokens)"
+    )
+    
+    parser.add_argument(
+        "--min-tier-1-tokens",
+        type=float,
+        default=None,
+        help="Override minimum tokens for Tier 1 users (default: 500)"
+    )
+    
+    parser.add_argument(
+        "--user-scale-factor",
+        type=float,
+        default=None,
+        help="User scaling factor (0.1-0.8). Higher values = more exclusive higher tiers (default: 0.4)"
+    )
+    
+    parser.add_argument(
+        "--token-multiplier",
+        type=float,
+        default=None,
+        help="Token multiplier between tiers (2-10). Higher values = bigger differences (default: 3.0)"
+    )
+    
+    parser.add_argument(
+        "--optimize",
+        action="store_true",
+        help="Run optimization analysis to find best parameters automatically"
+    )
+    
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Show detailed optimization analysis and recommendations"
     )
     
     return parser.parse_args()
@@ -71,7 +104,7 @@ def validate_parameters(args: argparse.Namespace) -> Tuple[bool, str]:
             tiers=args.tiers,
             min_users=args.min_users,
             max_users=args.max_users,
-            min_allocation=args.min_allocation
+            last_tier_allocation=args.min_allocation
         )
         return is_valid, error_message or ""
     except Exception as e:
@@ -93,6 +126,14 @@ def display_summary(allocation_result, filepath: str) -> None:
     print(f"\nTotal Users: {allocation_result.total_users:,}")
     print(f"Total Tokens: {allocation_result.total_tokens:,.1f} ABC")
     print(f"Number of Tiers: {len(allocation_result.tiers)}")
+    
+    # Show efficiency metrics if available
+    if hasattr(allocation_result, 'efficiency_metrics') and allocation_result.efficiency_metrics:
+        metrics = allocation_result.efficiency_metrics
+        print(f"Token Efficiency: {metrics['token_efficiency']:.1f}% of target")
+        print(f"Token Buffer: {metrics['token_buffer']:.1f} tokens ({metrics['buffer_percentage']:.1f}%)")
+        print(f"User Scale Factor: {metrics['user_scale_factor']}")
+        print(f"Token Multiplier: {metrics['token_multiplier']}")
     
     print(f"\nTier Breakdown:")
     print("-" * 80)
@@ -150,6 +191,8 @@ def main():
         print(f"Tiers: {args.tiers}")
         print(f"User Range: {args.min_users:,} - {args.max_users:,}")
         print(f"Minimum Allocation: {args.min_allocation} tokens/user")
+        if args.min_tier_1_tokens:
+            print(f"Tier 1 Minimum Tokens: {args.min_tier_1_tokens} tokens/user")
         print()
         
         # Validate parameters
@@ -170,7 +213,7 @@ def main():
         logger.info("Initializing components")
         try:
             token_config = TokenConfig()
-            allocation_engine = AllocationEngine(token_config)
+            allocation_engine = AllocationEngine(token_config, args.min_tier_1_tokens)
             excel_generator = ExcelGenerator()
             logger.debug("All components initialized successfully")
         except Exception as e:
@@ -182,12 +225,61 @@ def main():
         print("Calculating optimal allocation...")
         logger.info("Starting allocation calculation")
         try:
-            allocation_result = allocation_engine.calculate_allocation(
-                tiers=args.tiers,
-                min_users=args.min_users,
-                max_users=args.max_users,
-                min_allocation=args.min_allocation
-            )
+            if args.optimize:
+                # Run optimization analysis
+                print("🔍 Running optimization analysis...")
+                recommendations = allocation_engine.get_optimization_recommendations(
+                    tiers=args.tiers,
+                    min_users=args.min_users,
+                    max_users=args.max_users,
+                    last_tier_allocation=args.min_allocation
+                )
+                
+                if not recommendations['success']:
+                    print(f"❌ Optimization failed: {recommendations['error']}")
+                    sys.exit(1)
+                
+                # Use best configuration
+                best_config = recommendations['best_configuration']
+                allocation_result = allocation_engine.calculate_optimized_allocation(
+                    tiers=args.tiers,
+                    min_users=args.min_users,
+                    max_users=args.max_users,
+                    last_tier_allocation=args.min_allocation,
+                    user_scale_factor=best_config['user_scale_factor'],
+                    token_multiplier=best_config['token_multiplier']
+                )
+                
+                if args.verbose:
+                    print(f"\n🎯 Optimization Results:")
+                    print(f"Best User Scale Factor: {best_config['user_scale_factor']}")
+                    print(f"Best Token Multiplier: {best_config['token_multiplier']}")
+                    print(f"Token Efficiency: {best_config['token_efficiency']:.1f}%")
+                    print(f"Token Buffer: {best_config['token_buffer']:.1f}")
+                    print(f"Success Rate: {recommendations['performance_analysis']['success_rate']:.1f}%")
+                    print()
+                
+            else:
+                # Use the new optimization algorithm with adjustments by default
+                if args.user_scale_factor is not None or args.token_multiplier is not None:
+                    # Use explicit optimization parameters
+                    allocation_result = allocation_engine.calculate_optimized_allocation_with_adjustments(
+                        tiers=args.tiers,
+                        min_users=args.min_users,
+                        max_users=args.max_users,
+                        last_tier_allocation=args.min_allocation,
+                        user_scale_factor=args.user_scale_factor,
+                        token_multiplier=args.token_multiplier
+                    )
+                else:
+                    # Use new optimization with default parameters
+                    allocation_result = allocation_engine.calculate_optimized_allocation_with_adjustments(
+                        tiers=args.tiers,
+                        min_users=args.min_users,
+                        max_users=args.max_users,
+                        last_tier_allocation=args.min_allocation
+                    )
+            
             logger.debug(f"Allocation calculation completed. Valid: {allocation_result.is_valid}")
         except Exception as e:
             logger.error(f"Allocation calculation failed with exception: {str(e)}")
@@ -199,7 +291,30 @@ def main():
         if not allocation_result.is_valid:
             logger.error(f"Allocation result invalid: {allocation_result.error_message}")
             print(f"❌ Allocation calculation failed: {allocation_result.error_message}")
-            print("\nSuggestions:")
+            
+            # Show detailed allocation information for debugging
+            print("\n📊 Current Allocation Details:")
+            print("-" * 80)
+            print(f"{'Tier':<6} {'Users':<10} {'Tokens/User':<12} {'Total Tokens':<15} {'Category':<20}")
+            print("-" * 80)
+            
+            for tier in allocation_result.tiers:
+                print(f"{tier.tier:<6} {tier.recipients:<10,} "
+                      f"{tier.tokens_per_user:<12.1f} {tier.total_tokens:<15,.1f} "
+                      f"{tier.user_category[:19]:<20}")
+            
+            print("-" * 80)
+            total_tokens = sum(tier.total_tokens for tier in allocation_result.tiers)
+            print(f"{'TOTAL':<6} {sum(tier.recipients for tier in allocation_result.tiers):<10,} "
+                  f"{'N/A':<12} {total_tokens:<15,.1f} {'All Categories':<20}")
+            
+            print(f"\n📈 Summary:")
+            print(f"Total Users: {sum(tier.recipients for tier in allocation_result.tiers):,}")
+            print(f"Total Tokens: {total_tokens:,.1f}")
+            print(f"Target Tokens: 5,000,000")
+            print(f"Convergence: {(total_tokens / 5000000) * 100:.1f}%")
+            
+            print("\n💡 Suggestions:")
             print("- Try reducing the minimum allocation amount")
             print("- Increase the maximum user count")
             print("- Reduce the number of tiers")

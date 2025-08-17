@@ -38,3 +38,4 @@ class AllocationResult:
     total_tokens: float
     is_valid: bool
     error_message: Optional[str] = None
+    efficiency_metrics: Optional[dict] = None
