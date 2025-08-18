@@ -15,7 +15,7 @@ class AllocationEngine:
     MIN_LOWEST_TIER_TOKENS = 20.0  # Minimum tokens for lowest tier users
     MIN_TIER_2_RATIO = 0.20  # Tier 2 tokens should be at least 1/4 of Tier 1 tokens
     MAX_TIER_2_USERS_RATIO = 5.0  # Tier 2 users should be at most 5x Tier 1 users
-    MIN_TIER_2_USERS_RATIO = 2.0  # Tier 2 users should be at least 2x Tier 1 users
+    MIN_TIER_2_USERS_DIFF = 200  # Tier 2 users should be at least 200 more than Tier 1 users
     
     # Optimization parameters
     DEFAULT_USER_SCALE_FACTOR = 0.4  # Each higher tier has 40% fewer users
@@ -550,8 +550,8 @@ class AllocationEngine:
             if tier_users[1] > max_tier_2_users:
                 tier_users[1] = self._round_users_to_1000_based(max_tier_2_users)
             
-            # Ensure Tier 2 users are at least 2x Tier 1 users
-            min_tier_2_users = int(tier_users[0] * self.MIN_TIER_2_USERS_RATIO)
+            # Ensure Tier 2 users are at least 200 more than Tier 1 users
+            min_tier_2_users = tier_users[0] + self.MIN_TIER_2_USERS_DIFF
             if tier_users[1] < min_tier_2_users:
                 tier_users[1] = self._round_users_to_1000_based(min_tier_2_users)
         
@@ -577,8 +577,8 @@ class AllocationEngine:
             if tier_users[1] > max_tier_2_users:
                 tier_users[1] = self._round_users_to_1000_based(max_tier_2_users)
             
-            # Ensure Tier 2 users are at least 2x Tier 1 users (after scaling)
-            min_tier_2_users = int(tier_users[0] * self.MIN_TIER_2_USERS_RATIO)
+            # Ensure Tier 2 users are at least 200 more than Tier 1 users (after scaling)
+            min_tier_2_users = tier_users[0] + self.MIN_TIER_2_USERS_DIFF
             if tier_users[1] < min_tier_2_users:
                 tier_users[1] = self._round_users_to_1000_based(min_tier_2_users)
         
@@ -1339,10 +1339,10 @@ class AllocationEngine:
                 if tier_2.recipients > max_tier_2_users:
                     return False, f"Tier 2 user count {tier_2.recipients} exceeds maximum ratio requirement (should be at most {max_tier_2_users}, which is {self.MAX_TIER_2_USERS_RATIO}x Tier 1 users)"
                 
-                # Check Tier 2 user count minimum ratio requirement
-                min_tier_2_users = int(tier_1.recipients * self.MIN_TIER_2_USERS_RATIO)
+                # Check Tier 2 user count minimum requirement
+                min_tier_2_users = tier_1.recipients + self.MIN_TIER_2_USERS_DIFF
                 if tier_2.recipients < min_tier_2_users:
-                    return False, f"Tier 2 user count {tier_2.recipients} is below minimum ratio requirement (should be at least {min_tier_2_users}, which is {self.MIN_TIER_2_USERS_RATIO}x Tier 1 users)"
+                    return False, f"Tier 2 user count {tier_2.recipients} is below minimum requirement (should be at least {min_tier_2_users}, which is 200 more than Tier 1 users)"
         
         lowest_tier = max(allocation, key=lambda x: x.tier)
         # Use the provided minimum allocation instead of hardcoded minimum
@@ -1468,10 +1468,10 @@ class AllocationEngine:
                 if tier_2.recipients > max_tier_2_users:
                     errors.append(f"Tier 2 user count {tier_2.recipients} exceeds maximum ratio requirement (should be at most {max_tier_2_users}, which is {self.MAX_TIER_2_USERS_RATIO}x Tier 1 users)")
                 
-                # User count minimum ratio constraint
-                min_tier_2_users = int(tier_1.recipients * self.MIN_TIER_2_USERS_RATIO)
+                # User count minimum constraint
+                min_tier_2_users = tier_1.recipients + self.MIN_TIER_2_USERS_DIFF
                 if tier_2.recipients < min_tier_2_users:
-                    errors.append(f"Tier 2 user count {tier_2.recipients} is below minimum ratio requirement (should be at least {min_tier_2_users}, which is {self.MIN_TIER_2_USERS_RATIO}x Tier 1 users)")
+                    errors.append(f"Tier 2 user count {tier_2.recipients} is below minimum requirement (should be at least {min_tier_2_users}, which is 200 more than Tier 1 users)")
         
         # Check total allocation is within tolerance
         total_tokens = sum(tier.total_tokens for tier in allocation)
@@ -1633,10 +1633,10 @@ class AllocationEngine:
                 if tier_2.recipients > max_tier_2_users:
                     return False, f"Tier 2 user count {tier_2.recipients} exceeds maximum ratio requirement (should be at most {max_tier_2_users}, which is {self.MAX_TIER_2_USERS_RATIO}x Tier 1 users)"
                 
-                # Check Tier 2 user count minimum ratio requirement
-                min_tier_2_users = int(tier_1.recipients * self.MIN_TIER_2_USERS_RATIO)
+                # Check Tier 2 user count minimum requirement
+                min_tier_2_users = tier_1.recipients + self.MIN_TIER_2_USERS_DIFF
                 if tier_2.recipients < min_tier_2_users:
-                    return False, f"Tier 2 user count {tier_2.recipients} is below minimum ratio requirement (should be at least {min_tier_2_users}, which is {self.MIN_TIER_2_USERS_RATIO}x Tier 1 users)"
+                    return False, f"Tier 2 user count {tier_2.recipients} is below minimum requirement (should be at least {min_tier_2_users}, which is 200 more than Tier 1 users)"
         
         lowest_tier = max(allocation, key=lambda x: x.tier)
         # Use the provided minimum allocation instead of hardcoded minimum
