@@ -11,7 +11,7 @@ class Validator:
     # Constants for validation
     MIN_TIERS = 4
     MAX_TIERS = 10
-    TIER_1_USERS = 2000
+    DEFAULT_TIER_1_USERS = 2000
     TOTAL_ALLOCATION = 5_000_000
     
     @staticmethod
@@ -37,13 +37,14 @@ class Validator:
         return True, None
     
     @staticmethod
-    def validate_user_range(min_users: int, max_users: int) -> Tuple[bool, Optional[str]]:
+    def validate_user_range(min_users: int, max_users: int, tier_1_users: int = None) -> Tuple[bool, Optional[str]]:
         """
         Validate user range parameters are logical and feasible.
         
         Args:
             min_users: Minimum user count
             max_users: Maximum user count
+            tier_1_users: Number of users in Tier 1 (defaults to 2000)
             
         Returns:
             Tuple of (is_valid, error_message)
@@ -66,13 +67,17 @@ class Validator:
         if min_users > max_users:
             return False, f"Minimum users ({min_users}) cannot be greater than maximum users ({max_users})"
         
+        # Use provided tier_1_users or default
+        if tier_1_users is None:
+            tier_1_users = Validator.DEFAULT_TIER_1_USERS
+        
         # Must accommodate at least Tier 1 users
-        if max_users < Validator.TIER_1_USERS:
-            return False, f"Maximum users ({max_users}) must be at least {Validator.TIER_1_USERS} to accommodate Tier 1"
+        if max_users < tier_1_users:
+            return False, f"Maximum users ({max_users}) must be at least {tier_1_users} to accommodate Tier 1"
         
         # Reasonable minimum for multi-tier distribution
-        if min_users < Validator.TIER_1_USERS:
-            return False, f"Minimum users ({min_users}) must be at least {Validator.TIER_1_USERS} for meaningful tier distribution"
+        if min_users < tier_1_users:
+            return False, f"Minimum users ({min_users}) must be at least {tier_1_users} for meaningful tier distribution"
         
         return True, None
     
@@ -122,7 +127,7 @@ class Validator:
                 )
         
         # Reasonable allocation check (not too high relative to total)
-        max_reasonable_per_user = total_allocation / Validator.TIER_1_USERS  # If all went to Tier 1
+        max_reasonable_per_user = total_allocation / Validator.DEFAULT_TIER_1_USERS  # If all went to Tier 1
         if last_tier_allocation > max_reasonable_per_user:
             return False, (
                 f"Fixed last tier allocation ({last_tier_allocation} tokens/user) is unreasonably high. "
@@ -136,7 +141,8 @@ class Validator:
         tiers: int, 
         min_users: int, 
         max_users: int, 
-        last_tier_allocation: float
+        last_tier_allocation: float,
+        tier_1_users: int = None
     ) -> Tuple[bool, Optional[str]]:
         """
         Validate all input parameters together for consistency.
@@ -146,6 +152,7 @@ class Validator:
             min_users: Minimum user count
             max_users: Maximum user count
             last_tier_allocation: Fixed token amount for last tier users
+            tier_1_users: Number of users in Tier 1 (defaults to 2000)
             
         Returns:
             Tuple of (is_valid, error_message)
@@ -155,7 +162,7 @@ class Validator:
         if not is_valid:
             return False, f"Tier validation failed: {error}"
         
-        is_valid, error = Validator.validate_user_range(min_users, max_users)
+        is_valid, error = Validator.validate_user_range(min_users, max_users, tier_1_users)
         if not is_valid:
             return False, f"User range validation failed: {error}"
         
@@ -163,9 +170,13 @@ class Validator:
         if not is_valid:
             return False, f"Last tier allocation validation failed: {error}"
         
+        # Use provided tier_1_users or default
+        if tier_1_users is None:
+            tier_1_users = Validator.DEFAULT_TIER_1_USERS
+        
         # Cross-parameter validation
         # Check if we can reasonably distribute users across tiers
-        remaining_users_for_other_tiers = max_users - Validator.TIER_1_USERS
+        remaining_users_for_other_tiers = max_users - tier_1_users
         other_tiers_count = tiers - 1
         
         if other_tiers_count > 0:
@@ -183,7 +194,8 @@ class Validator:
     def validate_allocation_result(
         tier_allocations: list,
         expected_total_tokens: int = None,
-        tolerance: float = 0.01
+        tolerance: float = 0.01,
+        tier_1_users: int = 2000
     ) -> Tuple[bool, Optional[str]]:
         """
         Validate that calculated allocation results meet business requirements.
@@ -202,13 +214,13 @@ class Validator:
         if not tier_allocations:
             return False, "No tier allocations provided"
         
-        # Check Tier 1 has exactly 2000 users
+        # Check Tier 1 has the expected number of users
         tier_1 = next((t for t in tier_allocations if t.tier == 1), None)
         if not tier_1:
             return False, "Tier 1 allocation missing"
         
-        if tier_1.recipients != Validator.TIER_1_USERS:
-            return False, f"Tier 1 must have exactly {Validator.TIER_1_USERS} users, got {tier_1.recipients}"
+        if tier_1.recipients != tier_1_users:
+            return False, f"Tier 1 must have exactly {tier_1_users} users, got {tier_1.recipients}"
         
         # Check total allocation is within tolerance
         total_allocated = sum(t.total_tokens for t in tier_allocations)

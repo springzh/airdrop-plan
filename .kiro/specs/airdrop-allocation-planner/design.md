@@ -69,12 +69,13 @@ class AllocationEngine:
 ```
 
 **Algorithm Strategy**:
-1. Reserve allocation for Tier 1 (2000 users)
+1. Reserve allocation for Tier 1 (2000 users) with thousand-based tokens per user
 2. Calculate remaining tokens for tiers 2-N
-3. Distribute remaining tokens equally across tiers 2-N
-4. Determine user counts per tier based on equal token allocation
-5. Validate minimum allocation constraint
-6. Adjust if constraints cannot be met
+3. Distribute remaining tokens with dramatic differences - each higher tier gets ~2x more tokens per user
+4. Determine user counts per tier with ~50% reduction for each higher tier
+5. Round all values to thousand-based numbers (1000, 2000, 5000, 10000, 20000, 23000, etc.)
+6. Validate minimum allocation constraint and dramatic tier differences
+7. Adjust if constraints cannot be met while maintaining thousand-based structure
 
 ### 3. Excel Generator (`excel_generator.py`)
 
@@ -178,20 +179,33 @@ class AllocationResult:
 
 **Tier 1 Strategy**:
 - Fixed 2000 users
-- Receives premium allocation (higher tokens per user)
-- Allocation calculated to ensure meaningful differentiation
+- Receives base allocation using thousand-based numbers (e.g., 1000, 2000, or 3000 tokens per user)
+- Serves as foundation for dramatic tier differences
 
 **Tiers 2-N Strategy**:
-- Equal total token allocation per tier
-- User count varies inversely with tier (higher tiers = fewer users)
-- Maintains descending tokens-per-user across tiers
+- Dramatic token per user increases (minimum 2x per tier)
+- Significant user count reductions (~50% per tier)
+- All values rounded to thousand-based numbers
+- Higher tiers become increasingly exclusive with much higher rewards
 
 **Mathematical Approach**:
-1. Calculate Tier 1 allocation (e.g., 30-40% of total)
-2. Distribute remaining tokens equally across tiers 2-N
-3. Determine user distribution to satisfy min/max constraints
-4. Validate minimum allocation constraint
-5. Iterate if constraints not satisfied
+1. Start with Tier 1: 2000 users at thousand-based tokens per user (e.g., 1000-3000)
+2. For each higher tier: double tokens per user, halve user count
+3. Round all values to nearest thousand-based numbers (1000, 2000, 5000, 10000, 20000, 23000, etc.)
+4. Adjust final tier to consume remaining token allocation
+5. Validate that total allocation ≈ 5,000,000 tokens
+6. Ensure minimum allocation constraint is satisfied
+7. Verify dramatic differences between all tiers
+
+**Example Tier Structure (5 tiers, targeting 5M tokens)**:
+- Tier 1: 2000 users × 1000 tokens = 2,000,000 tokens (base tier)
+- Tier 2: 15000 users × 100 tokens = 1,500,000 tokens (10x fewer tokens, 7.5x more users)
+- Tier 3: 8000 users × 200 tokens = 1,600,000 tokens (2x more tokens, ~50% fewer users)
+- Tier 4: 4000 users × 400 tokens = 1,600,000 tokens (2x more tokens, 50% fewer users)
+- Tier 5: 2000 users × 1000 tokens = 2,000,000 tokens (2.5x more tokens, 50% fewer users)
+- Total: 31K users, 8.7M tokens
+
+Note: Algorithm will adjust proportionally to meet 5M token target while maintaining thousand-based numbers and dramatic tier differences.
 
 ### Excel Formatting
 - Professional styling with headers

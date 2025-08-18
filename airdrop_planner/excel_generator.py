@@ -63,16 +63,14 @@ class ExcelGenerator:
             Path to the generated Excel file
             
         Raises:
-            ValueError: If allocation_result is invalid
             OSError: If file cannot be created or written
             PermissionError: If insufficient permissions to write file
         """
         self.logger.info("Starting Excel report generation")
         
+        # Allow invalid allocations but log the issues
         if not allocation_result.is_valid:
-            error_msg = f"Cannot generate report for invalid allocation: {allocation_result.error_message}"
-            self.logger.error(error_msg)
-            raise ValueError(error_msg)
+            self.logger.warning(f"Generating report for invalid allocation: {allocation_result.error_message}")
         
         if not allocation_result.tiers:
             error_msg = "Cannot generate report: no tier data provided"
@@ -175,6 +173,10 @@ class ExcelGenerator:
                         pass
                 adjusted_width = min(max_length + 2, 50)
                 ws.column_dimensions[column_letter].width = adjusted_width
+    
+            # Add validation errors if allocation is invalid
+            if not allocation_result.is_valid:
+                self._add_validation_errors(ws, allocation_result)
             
             # Save the workbook
             wb.save(filepath)
@@ -194,3 +196,49 @@ class ExcelGenerator:
             error_msg = f"Unexpected error during Excel generation: {str(e)}"
             self.logger.error(error_msg)
             raise Exception(error_msg)
+    
+    def _add_validation_errors(self, ws, allocation_result: AllocationResult) -> None:
+        """
+        Add validation errors as notes to the worksheet.
+        
+        Args:
+            ws: The worksheet to add notes to
+            allocation_result: The allocation result containing validation errors
+        """
+        if not allocation_result.validation_errors:
+            return
+        
+        # Find the last row with data
+        last_row = ws.max_row + 2  # Leave 2 rows gap
+        
+        # Add validation errors section
+        ws.cell(row=last_row, column=1, value="VALIDATION ERRORS").font = Font(bold=True, color="FF0000")
+        ws.cell(row=last_row, column=2, value=f"Found {len(allocation_result.validation_errors)} issue(s):").font = Font(bold=True, color="FF0000")
+        
+        # Add each validation error as a separate row
+        for i, error in enumerate(allocation_result.validation_errors):
+            error_row = last_row + 2 + i
+            ws.cell(row=error_row, column=1, value=f"Error {i+1}:")
+            ws.cell(row=error_row, column=2, value=error)
+            
+            # Wrap text for long error messages
+            ws.cell(row=error_row, column=2).alignment = Alignment(wrap_text=True)
+        
+        # Add verification rounds info if available
+        if hasattr(allocation_result, 'verification_rounds') and allocation_result.verification_rounds > 0:
+            verification_row = last_row + 2 + len(allocation_result.validation_errors) + 1
+            ws.cell(row=verification_row, column=1, value="Verification Rounds:")
+            ws.cell(row=verification_row, column=2, value=f"Completed {allocation_result.verification_rounds} verification round(s)")
+        
+        # Auto-adjust column widths for the new content
+        for column in ws.columns:
+            max_length = 0
+            column_letter = column[0].column_letter
+            for cell in column:
+                try:
+                    if len(str(cell.value)) > max_length:
+                        max_length = len(str(cell.value))
+                except:
+                    pass
+            adjusted_width = min(max_length + 2, 100)  # Allow wider columns for error messages
+            ws.column_dimensions[column_letter].width = adjusted_width

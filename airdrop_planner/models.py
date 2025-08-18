@@ -13,8 +13,8 @@ class TokenConfig:
     ticker: str = "ABC"
     decimals: int = 18
     total_supply: int = 1_000_000_000
-    airdrop_allocation: int = 5_000_000
-    token_price: float = 1.00
+    airdrop_allocation: int = 3_000_000
+    token_price: float = 1.0
 
 
 @dataclass
@@ -39,3 +39,5 @@ class AllocationResult:
     is_valid: bool
     error_message: Optional[str] = None
     efficiency_metrics: Optional[dict] = None
+    verification_rounds: int = 0
+    validation_errors: List[str] = None

@@ -11,9 +11,11 @@ class AllocationEngine:
     """Handles the core business logic for calculating tier distributions."""
     
     # Minimum token restrictions
-    MIN_TIER_1_TOKENS = 500.0  # Minimum tokens for Tier 1 users
+    MIN_TIER_1_TOKENS = 300.0  # Minimum tokens for Tier 1 users
     MIN_LOWEST_TIER_TOKENS = 20.0  # Minimum tokens for lowest tier users
     MIN_TIER_2_RATIO = 0.20  # Tier 2 tokens should be at least 1/4 of Tier 1 tokens
+    MAX_TIER_2_USERS_RATIO = 5.0  # Tier 2 users should be at most 5x Tier 1 users
+    MIN_TIER_2_USERS_RATIO = 2.0  # Tier 2 users should be at least 2x Tier 1 users
     
     # Optimization parameters
     DEFAULT_USER_SCALE_FACTOR = 0.4  # Each higher tier has 40% fewer users
@@ -151,7 +153,8 @@ class AllocationEngine:
         max_users: int, 
         last_tier_allocation: float,
         user_scale_factor: float = None,
-        token_multiplier: float = None
+        token_multiplier: float = None,
+        tier_1_users: int = 2000
     ) -> AllocationResult:
         """
         Calculate optimal token distribution using exponential scaling approach.
@@ -190,7 +193,7 @@ class AllocationEngine:
             # Create optimized tier structure using exponential scaling
             tier_allocations = self._create_optimized_tier_structure(
                 tiers, min_users, max_users, last_tier_allocation, 
-                user_scale_factor, token_multiplier
+                user_scale_factor, token_multiplier, tier_1_users
             )
             
             if not tier_allocations:
@@ -208,7 +211,7 @@ class AllocationEngine:
             
             # Validate constraints using the enhanced validation method
             is_valid, error_message = self.validate_constraints(
-                tier_allocations, min_users, max_users, last_tier_allocation
+                tier_allocations, min_users, max_users, last_tier_allocation, tier_1_users
             )
             
             if not is_valid:
@@ -264,7 +267,8 @@ class AllocationEngine:
         max_users: int, 
         last_tier_allocation: float,
         user_scale_factor: float = None,
-        token_multiplier: float = None
+        token_multiplier: float = None,
+        tier_1_users: int = 2000
     ) -> AllocationResult:
         """
         Calculate initial allocation for optimization, bypassing the 10% target constraint.
@@ -304,7 +308,7 @@ class AllocationEngine:
             # Create optimized tier structure using exponential scaling
             tier_allocations = self._create_optimized_tier_structure(
                 tiers, min_users, max_users, last_tier_allocation, 
-                user_scale_factor, token_multiplier
+                user_scale_factor, token_multiplier, tier_1_users
             )
             
             if not tier_allocations:
@@ -322,7 +326,7 @@ class AllocationEngine:
             
             # Validate constraints using the enhanced validation method, BUT SKIP the 10% target constraint
             is_valid, error_message = self._validate_constraints_for_optimization(
-                tier_allocations, min_users, max_users, last_tier_allocation
+                tier_allocations, min_users, max_users, last_tier_allocation, tier_1_users
             )
             
             if not is_valid:
@@ -424,7 +428,7 @@ class AllocationEngine:
             
             # Validate constraints using the enhanced validation method
             is_valid, error_message = self.validate_constraints(
-                tier_allocations, min_users, max_users, last_tier_allocation
+                tier_allocations, min_users, max_users, last_tier_allocation, tier_1_users
             )
             
             if not is_valid:
@@ -477,7 +481,8 @@ class AllocationEngine:
         max_users: int, 
         last_tier_allocation: float,
         user_scale_factor: float,
-        token_multiplier: float
+        token_multiplier: float,
+        tier_1_users: int = 2000
     ) -> List[TierAllocation]:
         """
         Create optimized tier structure using exponential scaling approach.
@@ -503,11 +508,11 @@ class AllocationEngine:
         # Start with Tier 1 (highest value, fewest users)
         tier_users = [0] * tiers
         
-        # Tier 1 is FIXED at 2000 users (special group of most important users)
-        tier_users[0] = 2000  # Tier 1
+        # Tier 1 user count (special group of most important users)
+        tier_users[0] = tier_1_users  # Tier 1
         
         # Calculate remaining users for other tiers using geometric series
-        remaining_users = target_total_users - 2000
+        remaining_users = target_total_users - tier_1_users
         remaining_tiers = tiers - 1
         
         if remaining_tiers > 0:
@@ -530,8 +535,8 @@ class AllocationEngine:
         
         # Ensure minimum user counts and round appropriately
         for i in range(tiers):
-            if i == 0:  # Tier 1 stays at 2000
-                tier_users[i] = 2000
+            if i == 0:  # Tier 1 uses the specified value
+                tier_users[i] = self._round_users_to_100_based(max(100, tier_users[i]))
             else:
                 tier_users[i] = self._round_users_to_1000_based(max(1000, tier_users[i]))
         
@@ -539,12 +544,23 @@ class AllocationEngine:
         if tiers >= 2 and tier_users[1] <= tier_users[0]:
             tier_users[1] = self._round_users_to_1000_based(tier_users[0] + 1000)
         
-        # Adjust total to fit within constraints (preserve Tier 1 at 2000)
+        # Ensure Tier 2 users are not more than 5x Tier 1 users
+        if tiers >= 2:
+            max_tier_2_users = int(tier_users[0] * self.MAX_TIER_2_USERS_RATIO)
+            if tier_users[1] > max_tier_2_users:
+                tier_users[1] = self._round_users_to_1000_based(max_tier_2_users)
+            
+            # Ensure Tier 2 users are at least 2x Tier 1 users
+            min_tier_2_users = int(tier_users[0] * self.MIN_TIER_2_USERS_RATIO)
+            if tier_users[1] < min_tier_2_users:
+                tier_users[1] = self._round_users_to_1000_based(min_tier_2_users)
+        
+        # Adjust total to fit within constraints (preserve Tier 1 at specified value)
         current_total = sum(tier_users)
         if current_total < min_users or current_total > max_users:
             # Scale only tiers 2+ to preserve Tier 1 constraint
             current_tiers_2_plus = sum(tier_users[1:])
-            target_tiers_2_plus = target_total_users - 2000
+            target_tiers_2_plus = target_total_users - tier_1_users
             if current_tiers_2_plus > 0:
                 scale_factor = target_tiers_2_plus / current_tiers_2_plus
                 for i in range(1, tiers):  # Skip Tier 1
@@ -554,6 +570,17 @@ class AllocationEngine:
         # Ensure Tier 2 has more users than Tier 1 (after scaling)
         if tiers >= 2 and tier_users[1] <= tier_users[0]:
             tier_users[1] = self._round_users_to_1000_based(tier_users[0] + 500)
+        
+        # Ensure Tier 2 users are not more than 5x Tier 1 users (after scaling)
+        if tiers >= 2:
+            max_tier_2_users = int(tier_users[0] * self.MAX_TIER_2_USERS_RATIO)
+            if tier_users[1] > max_tier_2_users:
+                tier_users[1] = self._round_users_to_1000_based(max_tier_2_users)
+            
+            # Ensure Tier 2 users are at least 2x Tier 1 users (after scaling)
+            min_tier_2_users = int(tier_users[0] * self.MIN_TIER_2_USERS_RATIO)
+            if tier_users[1] < min_tier_2_users:
+                tier_users[1] = self._round_users_to_1000_based(min_tier_2_users)
         
         # Step 3: Calculate token distribution using exponential scaling
         # Start with the lowest tier (fixed allocation) and work backwards
@@ -1179,7 +1206,8 @@ class AllocationEngine:
         allocation: List[TierAllocation], 
         min_users: int = None, 
         max_users: int = None, 
-        last_tier_allocation: float = None
+        last_tier_allocation: float = None,
+        tier_1_users: int = 2000
     ) -> Tuple[bool, str]:
         """
         Validate that all constraints are satisfied.
@@ -1200,8 +1228,8 @@ class AllocationEngine:
         tier_1 = next((tier for tier in allocation if tier.tier == 1), None)
         if not tier_1:
             return False, "Tier 1 allocation is missing"
-        if tier_1.recipients != 2000:
-            return False, f"Tier 1 must have exactly 2000 users, got {tier_1.recipients}"
+        if tier_1.recipients != tier_1_users:
+            return False, f"Tier 1 must have exactly {tier_1_users} users, got {tier_1.recipients}"
         
         # Check that total allocation is close to 5,000,000 tokens (within 10%)
         total_tokens = sum(tier.total_tokens for tier in allocation)
@@ -1258,11 +1286,11 @@ class AllocationEngine:
             if ratio < min_ratio * 0.99:  # Allow 1% tolerance for floating point precision
                 return False, f"Insufficient difference between tiers: Tier {current_tier.tier} ({current_tier.tokens_per_user}) should have at least {min_ratio}x more tokens than Tier {next_tier.tier} ({next_tier.tokens_per_user}), ratio is {ratio:.2f}"
         
-        # Check that Tier 1 has exactly 2000 users and other tiers are multiples of 100
+        # Check that Tier 1 has exactly the specified number of users and other tiers are multiples of 100
         for tier in allocation:
             if tier.tier == 1:
-                if tier.recipients != 2000:
-                    return False, f"Tier 1 must have exactly 2000 users, got {tier.recipients}"
+                if tier.recipients != tier_1_users:
+                    return False, f"Tier 1 must have exactly {tier_1_users} users, got {tier.recipients}"
             else:
                 if tier.recipients % 100 != 0:
                     return False, f"Tier {tier.tier} user count {tier.recipients} must be multiple of 100"
@@ -1305,6 +1333,16 @@ class AllocationEngine:
                 min_tier_2_tokens = tier_1.tokens_per_user * self.MIN_TIER_2_RATIO
                 if tier_2.tokens_per_user < min_tier_2_tokens:
                     return False, f"Tier 2 allocation {tier_2.tokens_per_user} is below minimum ratio requirement (should be at least {min_tier_2_tokens:.1f}, which is {self.MIN_TIER_2_RATIO*100:.0f}% of Tier 1)"
+                
+                # Check Tier 2 user count maximum ratio requirement
+                max_tier_2_users = int(tier_1.recipients * self.MAX_TIER_2_USERS_RATIO)
+                if tier_2.recipients > max_tier_2_users:
+                    return False, f"Tier 2 user count {tier_2.recipients} exceeds maximum ratio requirement (should be at most {max_tier_2_users}, which is {self.MAX_TIER_2_USERS_RATIO}x Tier 1 users)"
+                
+                # Check Tier 2 user count minimum ratio requirement
+                min_tier_2_users = int(tier_1.recipients * self.MIN_TIER_2_USERS_RATIO)
+                if tier_2.recipients < min_tier_2_users:
+                    return False, f"Tier 2 user count {tier_2.recipients} is below minimum ratio requirement (should be at least {min_tier_2_users}, which is {self.MIN_TIER_2_USERS_RATIO}x Tier 1 users)"
         
         lowest_tier = max(allocation, key=lambda x: x.tier)
         # Use the provided minimum allocation instead of hardcoded minimum
@@ -1337,12 +1375,137 @@ class AllocationEngine:
         
         return True, "All constraints satisfied"
     
+    def validate_constraints_collect_errors(
+        self, 
+        allocation: List[TierAllocation], 
+        min_users: int = None, 
+        max_users: int = None, 
+        last_tier_allocation: float = None,
+        tier_1_users: int = 2000
+    ) -> Tuple[bool, List[str]]:
+        """
+        Validate that all constraints are satisfied and collect all errors.
+        
+        Args:
+            allocation: List of tier allocations to validate
+            min_users: Minimum total users constraint (optional)
+            max_users: Maximum total users constraint (optional)
+            last_tier_allocation: Fixed token amount for last tier users (optional)
+            
+        Returns:
+            Tuple of (is_valid, error_messages_list)
+        """
+        errors = []
+        
+        if not allocation:
+            errors.append("No allocation provided")
+            return False, errors
+        
+        # Sort by tier number for validation
+        sorted_tiers = sorted(allocation, key=lambda x: x.tier)
+        
+        # Check tier count is reasonable
+        if len(sorted_tiers) < 2:
+            errors.append("At least 2 tiers required")
+        
+        # Check tier numbering is sequential
+        expected_tiers = list(range(1, len(sorted_tiers) + 1))
+        actual_tiers = [tier.tier for tier in sorted_tiers]
+        if actual_tiers != expected_tiers:
+            errors.append(f"Tier numbering must be sequential: got {actual_tiers}, expected {expected_tiers}")
+        
+        # Check user count progression
+        for i in range(len(sorted_tiers) - 1):
+            current_tier = sorted_tiers[i]
+            next_tier = sorted_tiers[i + 1]
+            
+            if current_tier.recipients >= next_tier.recipients:
+                errors.append(f"User count must increase with tier number: Tier {current_tier.tier} has {current_tier.recipients} users, Tier {next_tier.tier} has {next_tier.recipients} users")
+        
+        # Check token amount progression
+        for i in range(len(sorted_tiers) - 1):
+            current_tier = sorted_tiers[i]
+            next_tier = sorted_tiers[i + 1]
+            
+            if current_tier.tokens_per_user <= next_tier.tokens_per_user:
+                errors.append(f"Tokens per user must decrease with tier number: Tier {current_tier.tier} has {current_tier.tokens_per_user}, Tier {next_tier.tier} has {next_tier.tokens_per_user}")
+        
+        # Check user count constraints
+        total_users = sum(tier.recipients for tier in allocation)
+        if min_users is not None and total_users < min_users:
+            errors.append(f"Total users {total_users} is below minimum {min_users}")
+        
+        if max_users is not None and total_users > max_users:
+            errors.append(f"Total users {total_users} exceeds maximum {max_users}")
+        
+        # Check fixed last tier allocation constraint if provided
+        if last_tier_allocation is not None:
+            lowest_tier = max(allocation, key=lambda x: x.tier)
+            if lowest_tier.tokens_per_user < last_tier_allocation:
+                errors.append(f"Lowest tier (Tier {lowest_tier.tier}) allocation {lowest_tier.tokens_per_user} is below required {last_tier_allocation}")
+        
+        # Check Tier 1 constraints
+        tier_1 = next((tier for tier in allocation if tier.tier == 1), None)
+        if tier_1:
+            if tier_1.tokens_per_user < self.min_tier_1_tokens:
+                errors.append(f"Tier 1 allocation {tier_1.tokens_per_user} is below minimum requirement {self.min_tier_1_tokens}")
+            
+            if tier_1.recipients != tier_1_users:
+                errors.append(f"Tier 1 must have exactly {tier_1_users} users, got {tier_1.recipients}")
+        
+        # Check Tier 2 constraints
+        if len(allocation) >= 2:
+            tier_1 = next((tier for tier in allocation if tier.tier == 1), None)
+            tier_2 = next((tier for tier in allocation if tier.tier == 2), None)
+            if tier_1 and tier_2:
+                # Token ratio constraint
+                min_tier_2_tokens = tier_1.tokens_per_user * self.MIN_TIER_2_RATIO
+                if tier_2.tokens_per_user < min_tier_2_tokens:
+                    errors.append(f"Tier 2 allocation {tier_2.tokens_per_user} is below minimum ratio requirement (should be at least {min_tier_2_tokens:.1f}, which is {self.MIN_TIER_2_RATIO*100:.0f}% of Tier 1)")
+                
+                # User count maximum ratio constraint
+                max_tier_2_users = int(tier_1.recipients * self.MAX_TIER_2_USERS_RATIO)
+                if tier_2.recipients > max_tier_2_users:
+                    errors.append(f"Tier 2 user count {tier_2.recipients} exceeds maximum ratio requirement (should be at most {max_tier_2_users}, which is {self.MAX_TIER_2_USERS_RATIO}x Tier 1 users)")
+                
+                # User count minimum ratio constraint
+                min_tier_2_users = int(tier_1.recipients * self.MIN_TIER_2_USERS_RATIO)
+                if tier_2.recipients < min_tier_2_users:
+                    errors.append(f"Tier 2 user count {tier_2.recipients} is below minimum ratio requirement (should be at least {min_tier_2_users}, which is {self.MIN_TIER_2_USERS_RATIO}x Tier 1 users)")
+        
+        # Check total allocation is within tolerance
+        total_tokens = sum(tier.total_tokens for tier in allocation)
+        target_tokens = self.token_config.airdrop_allocation
+        tolerance = 0.1  # 10% tolerance
+        min_allowed = target_tokens * (1 - tolerance)
+        max_allowed = target_tokens * (1 + tolerance)
+        
+        if total_tokens < min_allowed or total_tokens > max_allowed:
+            errors.append(f"Total allocation {total_tokens} should be closer to target {target_tokens} (within {tolerance*100:.0f}%)")
+        
+        # Validate calculations consistency
+        for tier in allocation:
+            expected_total = tier.recipients * tier.tokens_per_user
+            if abs(tier.total_tokens - expected_total) > 0.1:
+                errors.append(f"Tier {tier.tier} total tokens calculation inconsistent: expected {expected_total}, got {tier.total_tokens}")
+            
+            expected_percent = round((tier.total_tokens / self.token_config.total_supply) * 100, 4)
+            if abs(tier.percent_of_supply - expected_percent) > 0.001:
+                errors.append(f"Tier {tier.tier} percent of supply calculation inconsistent: expected {expected_percent}, got {tier.percent_of_supply}")
+            
+            expected_value = round(tier.tokens_per_user * self.token_config.token_price, 2)
+            if abs(tier.est_value_per_user - expected_value) > 0.05:
+                errors.append(f"Tier {tier.tier} estimated value calculation inconsistent: expected {expected_value}, got {tier.est_value_per_user}")
+        
+        return len(errors) == 0, errors
+    
     def _validate_constraints_for_optimization(
         self, 
         allocation: List[TierAllocation], 
         min_users: int = None, 
         max_users: int = None, 
-        last_tier_allocation: float = None
+        last_tier_allocation: float = None,
+        tier_1_users: int = 2000
     ) -> Tuple[bool, str]:
         """
         Validate that all constraints are satisfied EXCEPT the 10% target constraint.
@@ -1364,8 +1527,8 @@ class AllocationEngine:
         tier_1 = next((tier for tier in allocation if tier.tier == 1), None)
         if not tier_1:
             return False, "Tier 1 allocation is missing"
-        if tier_1.recipients != 2000:
-            return False, f"Tier 1 must have exactly 2000 users, got {tier_1.recipients}"
+        if tier_1.recipients != tier_1_users:
+            return False, f"Tier 1 must have exactly {tier_1_users} users, got {tier_1.recipients}"
         
         # SKIP the 10% target constraint check for optimization
         
@@ -1417,11 +1580,11 @@ class AllocationEngine:
             if ratio < min_ratio * 0.99:  # Allow 1% tolerance for floating point precision
                 return False, f"Insufficient difference between tiers: Tier {current_tier.tier} ({current_tier.tokens_per_user}) should have at least {min_ratio}x more tokens than Tier {next_tier.tier} ({next_tier.tokens_per_user}), ratio is {ratio:.2f}"
         
-        # Check that Tier 1 has exactly 2000 users and other tiers are multiples of 100
+        # Check that Tier 1 has exactly the specified number of users and other tiers are multiples of 100
         for tier in allocation:
             if tier.tier == 1:
-                if tier.recipients != 2000:
-                    return False, f"Tier 1 must have exactly 2000 users, got {tier.recipients}"
+                if tier.recipients != tier_1_users:
+                    return False, f"Tier 1 must have exactly {tier_1_users} users, got {tier.recipients}"
             else:
                 if tier.recipients % 100 != 0:
                     return False, f"Tier {tier.tier} user count {tier.recipients} must be multiple of 100"
@@ -1464,6 +1627,16 @@ class AllocationEngine:
                 min_tier_2_tokens = tier_1.tokens_per_user * self.MIN_TIER_2_RATIO
                 if tier_2.tokens_per_user < min_tier_2_tokens:
                     return False, f"Tier 2 allocation {tier_2.tokens_per_user} is below minimum ratio requirement (should be at least {min_tier_2_tokens:.1f}, which is {self.MIN_TIER_2_RATIO*100:.0f}% of Tier 1)"
+                
+                # Check Tier 2 user count maximum ratio requirement
+                max_tier_2_users = int(tier_1.recipients * self.MAX_TIER_2_USERS_RATIO)
+                if tier_2.recipients > max_tier_2_users:
+                    return False, f"Tier 2 user count {tier_2.recipients} exceeds maximum ratio requirement (should be at most {max_tier_2_users}, which is {self.MAX_TIER_2_USERS_RATIO}x Tier 1 users)"
+                
+                # Check Tier 2 user count minimum ratio requirement
+                min_tier_2_users = int(tier_1.recipients * self.MIN_TIER_2_USERS_RATIO)
+                if tier_2.recipients < min_tier_2_users:
+                    return False, f"Tier 2 user count {tier_2.recipients} is below minimum ratio requirement (should be at least {min_tier_2_users}, which is {self.MIN_TIER_2_USERS_RATIO}x Tier 1 users)"
         
         lowest_tier = max(allocation, key=lambda x: x.tier)
         # Use the provided minimum allocation instead of hardcoded minimum
@@ -1496,6 +1669,215 @@ class AllocationEngine:
         
         return True, "All constraints satisfied (except 10% target)"
     
+    def _adjust_allocation_for_validation_error(
+        self, 
+        allocation: List[TierAllocation], 
+        error_message: str, 
+        last_tier_allocation: float,
+        adjustment_round: int
+    ) -> List[TierAllocation]:
+        """
+        Automatically adjust allocation to fix validation errors.
+        
+        Args:
+            allocation: Current allocation that failed validation
+            error_message: The validation error message
+            last_tier_allocation: Fixed token amount for last tier users
+            adjustment_round: Current adjustment round (1-5)
+            
+        Returns:
+            Adjusted allocation that attempts to fix the validation error
+        """
+        # Create a copy to avoid modifying the original
+        adjusted = [
+            TierAllocation(
+                tier=tier.tier,
+                user_category=tier.user_category,
+                recipients=tier.recipients,
+                tokens_per_user=tier.tokens_per_user,
+                total_tokens=tier.total_tokens,
+                percent_of_supply=tier.percent_of_supply,
+                est_value_per_user=tier.est_value_per_user,
+                selection_criteria=tier.selection_criteria
+            ) for tier in allocation
+        ]
+        
+        # Sort by tier number for easier processing
+        adjusted.sort(key=lambda x: x.tier)
+        
+        # Handle specific validation errors
+        if "Tier 2 allocation" in error_message and "below minimum ratio requirement" in error_message:
+            self.logger.info(f"Adjustment round {adjustment_round}: Fixing Tier 2 ratio requirement")
+            
+            # Extract Tier 1 and Tier 2
+            tier_1 = next((t for t in adjusted if t.tier == 1), None)
+            tier_2 = next((t for t in adjusted if t.tier == 2), None)
+            
+            if tier_1 and tier_2:
+                # Calculate required Tier 2 tokens
+                required_tier_2 = tier_1.tokens_per_user * self.MIN_TIER_2_RATIO
+                
+                if tier_2.tokens_per_user < required_tier_2:
+                    # Strategy: Move tokens from lowest tiers to Tier 2
+                    # Start with the lowest tier and work upwards
+                    lowest_tiers = sorted(adjusted[2:], key=lambda x: x.tier, reverse=True)  # Skip Tier 1 and 2
+                    
+                    tokens_needed = (required_tier_2 - tier_2.tokens_per_user) * tier_2.recipients
+                    
+                    for lowest_tier in lowest_tiers:
+                        if tokens_needed <= 0:
+                            break
+                            
+                        # Calculate how many users to reduce from this tier
+                        tokens_per_user_to_reduce = lowest_tier.tokens_per_user
+                        users_to_reduce = min(
+                            int(tokens_needed / tokens_per_user_to_reduce),
+                            lowest_tier.recipients // 4  # Don't reduce more than 25% in one adjustment
+                        )
+                        
+                        if users_to_reduce > 0:
+                            users_to_reduce = self._round_users_to_1000_based(users_to_reduce)
+                            tokens_freed = users_to_reduce * tokens_per_user_to_reduce
+                            
+                            # Reduce users from lowest tier
+                            lowest_tier.recipients -= users_to_reduce
+                            lowest_tier.recipients = max(1000, lowest_tier.recipients)  # Keep minimum users
+                            lowest_tier.total_tokens = round(lowest_tier.tokens_per_user * lowest_tier.recipients, 1)
+                            lowest_tier.percent_of_supply = round(lowest_tier.total_tokens / self.token_config.total_supply * 100, 4)
+                            lowest_tier.est_value_per_user = round(lowest_tier.tokens_per_user * self.token_config.token_price, 2)
+                            
+                            # Increase Tier 2 tokens per user
+                            tier_2.tokens_per_user = self._round_to_decimal_based(required_tier_2)
+                            tier_2.total_tokens = round(tier_2.tokens_per_user * tier_2.recipients, 1)
+                            tier_2.percent_of_supply = round(tier_2.total_tokens / self.token_config.total_supply * 100, 4)
+                            tier_2.est_value_per_user = round(tier_2.tokens_per_user * self.token_config.token_price, 2)
+                            
+                            tokens_needed -= tokens_freed
+                            self.logger.info(f"Reduced {users_to_reduce} users from Tier {lowest_tier.tier}, freed {tokens_freed:.1f} tokens")
+        
+        elif "Lowest tier" in error_message and "below minimum requirement" in error_message:
+            self.logger.info(f"Adjustment round {adjustment_round}: Fixing lowest tier minimum requirement")
+            
+            # Find the lowest tier
+            lowest_tier = max(adjusted, key=lambda x: x.tier)
+            min_required = last_tier_allocation if last_tier_allocation is not None else self.MIN_LOWEST_TIER_TOKENS
+            
+            if lowest_tier.tokens_per_user < min_required:
+                # Strategy: Move users from higher tiers to lowest tier or reduce higher tier allocations
+                # Find tiers above the lowest that can give up users
+                higher_tiers = [t for t in adjusted if t.tier < lowest_tier.tier and t.recipients > 2000]
+                
+                for higher_tier in sorted(higher_tiers, key=lambda x: x.tier, reverse=True):
+                    # Reduce users from higher tier
+                    users_to_reduce = min(1000, higher_tier.recipients - 2000)  # Reduce by 1000 or leave minimum
+                    if users_to_reduce > 0:
+                        users_to_reduce = self._round_users_to_1000_based(users_to_reduce)
+                        
+                        # Move users to lowest tier
+                        lowest_tier.recipients += users_to_reduce
+                        higher_tier.recipients -= users_to_reduce
+                        
+                        # Recalculate totals
+                        for tier in [lowest_tier, higher_tier]:
+                            tier.total_tokens = round(tier.tokens_per_user * tier.recipients, 1)
+                            tier.percent_of_supply = round(tier.total_tokens / self.token_config.total_supply * 100, 4)
+                            tier.est_value_per_user = round(tier.tokens_per_user * self.token_config.token_price, 2)
+                        
+                        self.logger.info(f"Moved {users_to_reduce} users from Tier {higher_tier.tier} to Tier {lowest_tier.tier}")
+                        break
+        
+        elif "Total users" in error_message and "exceeds maximum" in error_message:
+            self.logger.info(f"Adjustment round {adjustment_round}: Fixing user count exceeds maximum")
+            
+            # Strategy: Reduce users from the lowest tiers (they have the most users)
+            max_users = int(error_message.split("maximum ")[1].split()[0])
+            current_users = sum(tier.recipients for tier in adjusted)
+            users_to_reduce = current_users - max_users
+            
+            # Start from the lowest tier and work upwards
+            lowest_tiers = sorted(adjusted, key=lambda x: x.tier, reverse=True)
+            
+            for tier in lowest_tiers:
+                if users_to_reduce <= 0:
+                    break
+                    
+                # Calculate how many users to reduce from this tier
+                reduce_from_tier = min(users_to_reduce, tier.recipients - 1000)  # Keep minimum 1000 users
+                if reduce_from_tier > 0:
+                    reduce_from_tier = self._round_users_to_1000_based(reduce_from_tier)
+                    tier.recipients -= reduce_from_tier
+                    tier.recipients = max(1000, tier.recipients)  # Keep minimum users
+                    tier.total_tokens = round(tier.tokens_per_user * tier.recipients, 1)
+                    tier.percent_of_supply = round(tier.total_tokens / self.token_config.total_supply * 100, 4)
+                    tier.est_value_per_user = round(tier.tokens_per_user * self.token_config.token_price, 2)
+                    
+                    users_to_reduce -= reduce_from_tier
+                    self.logger.info(f"Reduced {reduce_from_tier} users from Tier {tier.tier}")
+        
+        elif "Total users" in error_message and "below minimum" in error_message:
+            self.logger.info(f"Adjustment round {adjustment_round}: Fixing user count below minimum")
+            
+            # Strategy: Add users to the lowest tier
+            min_users = int(error_message.split("minimum ")[1].split()[0])
+            current_users = sum(tier.recipients for tier in adjusted)
+            users_to_add = min_users - current_users
+            
+            if users_to_add > 0:
+                # Add users to the lowest tier
+                lowest_tier = max(adjusted, key=lambda x: x.tier)
+                users_to_add = self._round_users_to_1000_based(users_to_add)
+                lowest_tier.recipients += users_to_add
+                lowest_tier.total_tokens = round(lowest_tier.tokens_per_user * lowest_tier.recipients, 1)
+                lowest_tier.percent_of_supply = round(lowest_tier.total_tokens / self.token_config.total_supply * 100, 4)
+                lowest_tier.est_value_per_user = round(lowest_tier.tokens_per_user * self.token_config.token_price, 2)
+                
+                self.logger.info(f"Added {users_to_add} users to Tier {lowest_tier.tier}")
+        
+        elif "Insufficient difference between tiers" in error_message:
+            self.logger.info(f"Adjustment round {adjustment_round}: Fixing insufficient tier differences")
+            
+            # Strategy: Increase token differences between adjacent tiers
+            for i in range(len(adjusted) - 1):
+                current_tier = adjusted[i]
+                next_tier = adjusted[i + 1]
+                
+                # Ensure current tier has significantly more tokens than next tier
+                if current_tier.tokens_per_user <= next_tier.tokens_per_user * 1.2:
+                    # Increase current tier tokens by taking from lowest tier
+                    lowest_tier = max(adjusted, key=lambda x: x.tier)
+                    
+                    if lowest_tier.tier != current_tier.tier and lowest_tier.recipients > 1000:
+                        # Reduce users from lowest tier to free up tokens for current tier
+                        users_to_reduce = 1000
+                        tokens_freed = users_to_reduce * lowest_tier.tokens_per_user
+                        
+                        # Add tokens to current tier
+                        additional_tokens_per_user = tokens_freed / current_tier.recipients
+                        current_tier.tokens_per_user = self._round_to_decimal_based(
+                            current_tier.tokens_per_user + additional_tokens_per_user
+                        )
+                        
+                        # Reduce lowest tier users
+                        lowest_tier.recipients -= users_to_reduce
+                        lowest_tier.recipients = max(1000, lowest_tier.recipients)
+                        
+                        # Recalculate totals
+                        for tier in [current_tier, lowest_tier]:
+                            tier.total_tokens = round(tier.tokens_per_user * tier.recipients, 1)
+                            tier.percent_of_supply = round(tier.total_tokens / self.token_config.total_supply * 100, 4)
+                            tier.est_value_per_user = round(tier.tokens_per_user * self.token_config.token_price, 2)
+                        
+                        self.logger.info(f"Reduced {users_to_reduce} users from Tier {lowest_tier.tier} to increase Tier {current_tier.tier} tokens")
+                        break
+        
+        # Final recalculation to ensure consistency
+        for tier in adjusted:
+            tier.total_tokens = round(tier.tokens_per_user * tier.recipients, 1)
+            tier.percent_of_supply = round(tier.total_tokens / self.token_config.total_supply * 100, 4)
+            tier.est_value_per_user = round(tier.tokens_per_user * self.token_config.token_price, 2)
+        
+        return adjusted
+
     def optimize_distribution(
         self, 
         allocation: List[TierAllocation], 
@@ -1667,7 +2049,8 @@ class AllocationEngine:
         max_users: int, 
         last_tier_allocation: float,
         user_scale_factor: float = None,
-        token_multiplier: float = None
+        token_multiplier: float = None,
+        tier_1_users: int = 2000
     ) -> AllocationResult:
         """
         Calculate optimized allocation with specific adjustment logic for 2% tolerance.
@@ -1703,7 +2086,7 @@ class AllocationEngine:
             # Step 1: Get initial allocation using existing algorithm (bypassing old constraints)
             initial_result = self._calculate_initial_allocation_for_optimization(
                 tiers, min_users, max_users, last_tier_allocation,
-                user_scale_factor, token_multiplier
+                user_scale_factor, token_multiplier, tier_1_users
             )
             
             if not initial_result.is_valid:
@@ -1730,7 +2113,7 @@ class AllocationEngine:
             # Step 4: Double verification
             verification_result = self._double_verify_allocation(
                 optimized_result, tiers, min_users, max_users, last_tier_allocation,
-                min_allowed_tokens, max_allowed_tokens, user_scale_factor, token_multiplier
+                min_allowed_tokens, max_allowed_tokens, user_scale_factor, token_multiplier, tier_1_users
             )
             
             return verification_result
@@ -1946,7 +2329,7 @@ class AllocationEngine:
         allocation.sort(key=lambda x: x.tier)
         
         # Focus on higher tiers (lower tier numbers) for user decreases
-        # But preserve Tier 1 at 2000 users
+        # But preserve Tier 1 users (skip Tier 1 when decreasing users)
         tiers_count = len(allocation)
         
         # Calculate how much we need to decrease
@@ -2049,67 +2432,135 @@ class AllocationEngine:
         min_allowed_tokens: float,
         max_allowed_tokens: float,
         user_scale_factor: float = None,
-        token_multiplier: float = None
+        token_multiplier: float = None,
+        tier_1_users: int = 2000
     ) -> AllocationResult:
         """
         Double verify the allocation meets all constraints before reporting.
+        Includes automatic adjustment mechanism with up to 5 rounds of retry.
         """
-        # First verification: Check basic constraints with optimization flexibility
-        is_valid, error_message = self._validate_constraints_for_optimization(
-            allocation_result.tiers, min_users, max_users, last_tier_allocation
-        )
+        current_allocation = allocation_result.tiers
+        adjustment_round = 0
+        max_adjustment_rounds = 5
         
-        if not is_valid:
+        while adjustment_round <= max_adjustment_rounds:
+            # First verification: Check basic constraints with optimization flexibility
+            is_valid, error_message = self._validate_constraints_for_optimization(
+                current_allocation, min_users, max_users, last_tier_allocation, tier_1_users
+            )
+            
+            if not is_valid:
+                if adjustment_round < max_adjustment_rounds:
+                    adjustment_round += 1
+                    self.logger.info(f"Adjustment round {adjustment_round}: Attempting to fix validation error: {error_message}")
+                    
+                    # Try to adjust the allocation
+                    current_allocation = self._adjust_allocation_for_validation_error(
+                        current_allocation, error_message, last_tier_allocation, adjustment_round
+                    )
+                    
+                    # Recalculate total users and tokens for the adjusted allocation
+                    total_users = sum(tier.recipients for tier in current_allocation)
+                    total_tokens = sum(tier.total_tokens for tier in current_allocation)
+                    
+                    self.logger.info(f"After adjustment {adjustment_round}: {total_users:,} users, {total_tokens:,.1f} tokens")
+                    continue
+                else:
+                    # Max adjustment rounds reached, return error
+                    return AllocationResult(
+                        tiers=current_allocation,
+                        total_users=sum(tier.recipients for tier in current_allocation),
+                        total_tokens=sum(tier.total_tokens for tier in current_allocation),
+                        is_valid=False,
+                        error_message=f"Double verification failed after {max_adjustment_rounds} adjustment rounds: {error_message}"
+                    )
+            
+            # Second verification: Check 5% tolerance specifically
+            current_total = sum(tier.total_tokens for tier in current_allocation)
+            if not (min_allowed_tokens <= current_total <= max_allowed_tokens):
+                if adjustment_round < max_adjustment_rounds:
+                    adjustment_round += 1
+                    self.logger.info(f"Adjustment round {adjustment_round}: Attempting to fix token tolerance issue")
+                    
+                    # Try to adjust the allocation
+                    error_message = f"Allocation {current_total:,.1f} is outside 5% tolerance [{min_allowed_tokens:,.1f}, {max_allowed_tokens:,.1f}]"
+                    current_allocation = self._adjust_allocation_for_validation_error(
+                        current_allocation, error_message, last_tier_allocation, adjustment_round
+                    )
+                    
+                    # Recalculate totals
+                    total_users = sum(tier.recipients for tier in current_allocation)
+                    total_tokens = sum(tier.total_tokens for tier in current_allocation)
+                    
+                    self.logger.info(f"After adjustment {adjustment_round}: {total_users:,} users, {total_tokens:,.1f} tokens")
+                    continue
+                else:
+                    return AllocationResult(
+                        tiers=current_allocation,
+                        total_users=sum(tier.recipients for tier in current_allocation),
+                        total_tokens=sum(tier.total_tokens for tier in current_allocation),
+                        is_valid=False,
+                        error_message=f"Double verification failed after {max_adjustment_rounds} adjustment rounds: Allocation {current_total:,.1f} is outside 5% tolerance "
+                                   f"[{min_allowed_tokens:,.1f}, {max_allowed_tokens:,.1f}]"
+                    )
+            
+            # Third verification: Recalculate all totals to ensure consistency
+            recalculated_total = sum(tier.tokens_per_user * tier.recipients for tier in current_allocation)
+            if abs(recalculated_total - current_total) > 0.1:
+                if adjustment_round < max_adjustment_rounds:
+                    adjustment_round += 1
+                    self.logger.info(f"Adjustment round {adjustment_round}: Fixing calculation inconsistency")
+                    
+                    # Fix calculation inconsistency
+                    for tier in current_allocation:
+                        tier.total_tokens = round(tier.tokens_per_user * tier.recipients, 1)
+                        tier.percent_of_supply = round(tier.total_tokens / self.token_config.total_supply * 100, 4)
+                        tier.est_value_per_user = round(tier.tokens_per_user * self.token_config.token_price, 2)
+                    
+                    current_total = sum(tier.total_tokens for tier in current_allocation)
+                    self.logger.info(f"After adjustment {adjustment_round}: Fixed calculation, total tokens: {current_total:,.1f}")
+                    continue
+                else:
+                    return AllocationResult(
+                        tiers=current_allocation,
+                        total_users=sum(tier.recipients for tier in current_allocation),
+                        total_tokens=sum(tier.total_tokens for tier in current_allocation),
+                        is_valid=False,
+                        error_message="Double verification failed after 5 adjustment rounds: Total tokens calculation inconsistency"
+                    )
+            
+            # All verifications passed
+            if adjustment_round > 0:
+                self.logger.info(f"✅ Allocation validated successfully after {adjustment_round} adjustment rounds")
+            
+            token_efficiency = (current_total / self.token_config.airdrop_allocation) * 100
+            token_buffer = abs(current_total - self.token_config.airdrop_allocation)
+            buffer_percentage = (token_buffer / self.token_config.airdrop_allocation) * 100
+            
             return AllocationResult(
-                tiers=allocation_result.tiers,
-                total_users=allocation_result.total_users,
-                total_tokens=allocation_result.total_tokens,
-                is_valid=False,
-                error_message=f"Double verification failed: {error_message}"
+                tiers=current_allocation,
+                total_users=sum(tier.recipients for tier in current_allocation),
+                total_tokens=current_total,
+                is_valid=True,
+                efficiency_metrics={
+                    'token_efficiency': token_efficiency,
+                    'token_buffer': token_buffer,
+                    'buffer_percentage': buffer_percentage,
+                    'user_scale_factor': user_scale_factor if user_scale_factor is not None else 0.4,
+                    'token_multiplier': token_multiplier if token_multiplier is not None else 3.0,
+                    'optimization_iterations': 'applied',
+                    'verification_status': 'double_verified',
+                    'adjustment_rounds': adjustment_round
+                }
             )
         
-        # Second verification: Check 2% tolerance specifically
-        current_total = allocation_result.total_tokens
-        if not (min_allowed_tokens <= current_total <= max_allowed_tokens):
-            return AllocationResult(
-                tiers=allocation_result.tiers,
-                total_users=allocation_result.total_users,
-                total_tokens=allocation_result.total_tokens,
-                is_valid=False,
-                error_message=f"Double verification failed: Allocation {current_total:,.1f} is outside 5% tolerance "
-                           f"[{min_allowed_tokens:,.1f}, {max_allowed_tokens:,.1f}]"
-            )
-        
-        # Third verification: Recalculate all totals to ensure consistency
-        recalculated_total = sum(tier.tokens_per_user * tier.recipients for tier in allocation_result.tiers)
-        if abs(recalculated_total - allocation_result.total_tokens) > 0.1:
-            return AllocationResult(
-                tiers=allocation_result.tiers,
-                total_users=allocation_result.total_users,
-                total_tokens=allocation_result.total_tokens,
-                is_valid=False,
-                error_message="Double verification failed: Total tokens calculation inconsistency"
-            )
-        
-        # All verifications passed
-        token_efficiency = (current_total / self.token_config.airdrop_allocation) * 100
-        token_buffer = abs(current_total - self.token_config.airdrop_allocation)
-        buffer_percentage = (token_buffer / self.token_config.airdrop_allocation) * 100
-        
+        # Should not reach here, but just in case
         return AllocationResult(
-            tiers=allocation_result.tiers,
-            total_users=allocation_result.total_users,
-            total_tokens=allocation_result.total_tokens,
-            is_valid=True,
-            efficiency_metrics={
-                'token_efficiency': token_efficiency,
-                'token_buffer': token_buffer,
-                'buffer_percentage': buffer_percentage,
-                'user_scale_factor': user_scale_factor if user_scale_factor is not None else 0.4,
-                'token_multiplier': token_multiplier if token_multiplier is not None else 3.0,
-                'optimization_iterations': 'applied',
-                'verification_status': 'double_verified'
-            }
+            tiers=current_allocation,
+            total_users=sum(tier.recipients for tier in current_allocation),
+            total_tokens=sum(tier.total_tokens for tier in current_allocation),
+            is_valid=False,
+            error_message="Unexpected error in double verification"
         )
 
     def find_optimal_configuration(
@@ -2290,3 +2741,144 @@ class AllocationEngine:
                 'token_multipliers': avg_token_mult
             }
         }
+    
+    def calculate_allocation_with_verification(
+        self, 
+        tiers: int, 
+        min_users: int, 
+        max_users: int, 
+        last_tier_allocation: float,
+        user_scale_factor: float = None,
+        token_multiplier: float = None,
+        tier_1_users: int = 2000
+    ) -> AllocationResult:
+        """
+        Calculate allocation with 5 rounds of verification, always returning Excel results.
+        
+        After 5 verification rounds, always return the result even if validation fails.
+        Validation errors are collected and included in the result for Excel output.
+        
+        Args:
+            tiers: Number of tiers (4-10)
+            min_users: Minimum total users
+            max_users: Maximum total users
+            last_tier_allocation: Fixed token amount for last tier users
+            user_scale_factor: User scaling factor (default: 0.4)
+            token_multiplier: Token multiplier (default: 3.0)
+            tier_1_users: Number of users in Tier 1 (default: 2000)
+            
+        Returns:
+            AllocationResult with verification rounds and validation errors
+        """
+        MAX_VERIFICATION_ROUNDS = 5
+        
+        try:
+            self.logger.info(f"Starting allocation with {MAX_VERIFICATION_ROUNDS} verification rounds: {tiers} tiers, "
+                           f"{min_users}-{max_users} users, last_tier_allocation={last_tier_allocation}")
+            
+            # Start with the optimized allocation method
+            initial_result = self.calculate_optimized_allocation_with_adjustments(
+                tiers=tiers,
+                min_users=min_users,
+                max_users=max_users,
+                last_tier_allocation=last_tier_allocation,
+                user_scale_factor=user_scale_factor,
+                token_multiplier=token_multiplier,
+                tier_1_users=tier_1_users
+            )
+            
+            current_allocation = initial_result.tiers
+            verification_rounds = 1
+            
+            self.logger.info(f"Initial allocation completed: {initial_result.total_users} users, {initial_result.total_tokens:.1f} tokens")
+            
+            # Perform verification rounds
+            for round_num in range(2, MAX_VERIFICATION_ROUNDS + 1):
+                self.logger.info(f"Starting verification round {round_num}")
+                
+                # Validate current allocation and collect all errors
+                is_valid, validation_errors = self.validate_constraints_collect_errors(
+                    current_allocation, min_users, max_users, last_tier_allocation, tier_1_users
+                )
+                
+                if is_valid:
+                    self.logger.info(f"Verification round {round_num}: All constraints satisfied")
+                    break
+                else:
+                    self.logger.info(f"Verification round {round_num}: Found {len(validation_errors)} validation errors")
+                    for error in validation_errors[:3]:  # Log first 3 errors
+                        self.logger.debug(f"  - {error}")
+                    
+                    # Try to fix the allocation by adjusting parameters
+                    if round_num < MAX_VERIFICATION_ROUNDS:
+                        # Try with adjusted user scale factor
+                        adjusted_scale_factor = (user_scale_factor or self.DEFAULT_USER_SCALE_FACTOR) * (0.9 + (round_num * 0.05))
+                        adjusted_scale_factor = min(0.8, max(0.2, adjusted_scale_factor))
+                        
+                        try:
+                            adjusted_result = self.calculate_optimized_allocation_with_adjustments(
+                                tiers=tiers,
+                                min_users=min_users,
+                                max_users=max_users,
+                                last_tier_allocation=last_tier_allocation,
+                                user_scale_factor=adjusted_scale_factor,
+                                token_multiplier=token_multiplier,
+                                tier_1_users=tier_1_users
+                            )
+                            
+                            if adjusted_result.is_valid:
+                                current_allocation = adjusted_result.tiers
+                                self.logger.info(f"Verification round {round_num}: Improved allocation found")
+                            else:
+                                self.logger.info(f"Verification round {round_num}: Could not improve allocation, keeping current best")
+                        except Exception as e:
+                            self.logger.warning(f"Verification round {round_num}: Adjustment failed: {str(e)}")
+                    
+                    verification_rounds = round_num
+            
+            # Final validation after all verification rounds
+            final_is_valid, final_validation_errors = self.validate_constraints_collect_errors(
+                current_allocation, min_users, max_users, last_tier_allocation, tier_1_users
+            )
+            
+            # Create final result
+            total_users = sum(tier.recipients for tier in current_allocation)
+            total_tokens = sum(tier.total_tokens for tier in current_allocation)
+            
+            # Determine error message
+            error_message = None
+            if not final_is_valid:
+                if len(final_validation_errors) == 1:
+                    error_message = final_validation_errors[0]
+                else:
+                    error_message = f"Multiple validation errors found: {len(final_validation_errors)} issues"
+            
+            # Create result with verification information
+            result = AllocationResult(
+                tiers=current_allocation,
+                total_users=total_users,
+                total_tokens=total_tokens,
+                is_valid=final_is_valid,
+                error_message=error_message,
+                efficiency_metrics=getattr(initial_result, 'efficiency_metrics', None),
+                verification_rounds=verification_rounds,
+                validation_errors=final_validation_errors if not final_is_valid else None
+            )
+            
+            self.logger.info(f"Allocation with verification completed: {verification_rounds} rounds, "
+                           f"{'Valid' if final_is_valid else 'Invalid'} with {len(final_validation_errors) if not final_is_valid else 0} errors")
+            
+            return result
+            
+        except Exception as e:
+            self.logger.error(f"Allocation with verification failed: {str(e)}")
+            # Even in case of failure, return a basic result for Excel output
+            return AllocationResult(
+                tiers=[],
+                total_users=0,
+                total_tokens=0,
+                is_valid=False,
+                error_message=f"Allocation failed: {str(e)}",
+                verification_rounds=verification_rounds if 'verification_rounds' in locals() else 0,
+                validation_errors=[f"Allocation failed: {str(e)}"]
+            )

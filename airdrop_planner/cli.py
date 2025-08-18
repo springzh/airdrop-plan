@@ -22,6 +22,7 @@ def parse_arguments() -> argparse.Namespace:
 Examples:
   python -m airdrop_planner --tiers 6 --min-users 50000 --max-users 80000 --min-allocation 20
   python -m airdrop_planner --tiers 4 --min-users 30000 --max-users 50000 --min-allocation 15 --min-tier-1-tokens 600
+  python -m airdrop_planner --tiers 4 --min-users 40000 --max-users 60000 --min-allocation 25 --tier-1-users 1000
         """
     )
     
@@ -58,6 +59,13 @@ Examples:
         type=float,
         default=None,
         help="Override minimum tokens for Tier 1 users (default: 500)"
+    )
+    
+    parser.add_argument(
+        "--tier-1-users",
+        type=int,
+        default=2000,
+        help="Number of users in Tier 1 (default: 2000)"
     )
     
     parser.add_argument(
@@ -104,7 +112,8 @@ def validate_parameters(args: argparse.Namespace) -> Tuple[bool, str]:
             tiers=args.tiers,
             min_users=args.min_users,
             max_users=args.max_users,
-            last_tier_allocation=args.min_allocation
+            last_tier_allocation=args.min_allocation,
+            tier_1_users=args.tier_1_users
         )
         return is_valid, error_message or ""
     except Exception as e:
@@ -135,6 +144,17 @@ def display_summary(allocation_result, filepath: str) -> None:
         print(f"User Scale Factor: {metrics['user_scale_factor']}")
         print(f"Token Multiplier: {metrics['token_multiplier']}")
     
+    # Show verification rounds information
+    if hasattr(allocation_result, 'verification_rounds') and allocation_result.verification_rounds > 0:
+        print(f"Verification Rounds: {allocation_result.verification_rounds}")
+    
+    # Show validation status
+    if not allocation_result.is_valid:
+        print(f"Validation Status: FAILED - {len(allocation_result.validation_errors) if allocation_result.validation_errors else 0} error(s)")
+        print("⚠️  See Excel report for detailed validation errors")
+    else:
+        print(f"Validation Status: PASSED")
+    
     print(f"\nTier Breakdown:")
     print("-" * 80)
     print(f"{'Tier':<6} {'Category':<25} {'Users':<10} {'Tokens/User':<12} {'Total Tokens':<15} {'Est. Value':<12}")
@@ -151,7 +171,12 @@ def display_summary(allocation_result, filepath: str) -> None:
     
     print(f"\nExcel Report Generated: {filepath}")
     print(f"Report saved in: output/")
-    print("\nThe allocation plan is ready for implementation!")
+    
+    if allocation_result.is_valid:
+        print("\nThe allocation plan is ready for implementation!")
+    else:
+        print("\n⚠️  Review validation errors in Excel report before implementation!")
+        print("The allocation plan requires adjustments to meet all constraints.")
 
 
 def setup_logging(verbose: bool = False) -> None:
@@ -191,6 +216,7 @@ def main():
         print(f"Tiers: {args.tiers}")
         print(f"User Range: {args.min_users:,} - {args.max_users:,}")
         print(f"Minimum Allocation: {args.min_allocation} tokens/user")
+        print(f"Tier 1 Users: {args.tier_1_users}")
         if args.min_tier_1_tokens:
             print(f"Tier 1 Minimum Tokens: {args.min_tier_1_tokens} tokens/user")
         print()
@@ -247,7 +273,8 @@ def main():
                     max_users=args.max_users,
                     last_tier_allocation=args.min_allocation,
                     user_scale_factor=best_config['user_scale_factor'],
-                    token_multiplier=best_config['token_multiplier']
+                    token_multiplier=best_config['token_multiplier'],
+                    tier_1_users=args.tier_1_users
                 )
                 
                 if args.verbose:
@@ -260,25 +287,16 @@ def main():
                     print()
                 
             else:
-                # Use the new optimization algorithm with adjustments by default
-                if args.user_scale_factor is not None or args.token_multiplier is not None:
-                    # Use explicit optimization parameters
-                    allocation_result = allocation_engine.calculate_optimized_allocation_with_adjustments(
-                        tiers=args.tiers,
-                        min_users=args.min_users,
-                        max_users=args.max_users,
-                        last_tier_allocation=args.min_allocation,
-                        user_scale_factor=args.user_scale_factor,
-                        token_multiplier=args.token_multiplier
-                    )
-                else:
-                    # Use new optimization with default parameters
-                    allocation_result = allocation_engine.calculate_optimized_allocation_with_adjustments(
-                        tiers=args.tiers,
-                        min_users=args.min_users,
-                        max_users=args.max_users,
-                        last_tier_allocation=args.min_allocation
-                    )
+                # Use the new verification-based allocation method (always returns Excel after 5 rounds)
+                allocation_result = allocation_engine.calculate_allocation_with_verification(
+                    tiers=args.tiers,
+                    min_users=args.min_users,
+                    max_users=args.max_users,
+                    last_tier_allocation=args.min_allocation,
+                    user_scale_factor=args.user_scale_factor,
+                    token_multiplier=args.token_multiplier,
+                    tier_1_users=args.tier_1_users
+                )
             
             logger.debug(f"Allocation calculation completed. Valid: {allocation_result.is_valid}")
         except Exception as e:
@@ -289,10 +307,18 @@ def main():
         
         # Check if allocation was successful
         if not allocation_result.is_valid:
-            logger.error(f"Allocation result invalid: {allocation_result.error_message}")
-            print(f"❌ Allocation calculation failed: {allocation_result.error_message}")
+            logger.warning(f"Allocation result has validation issues: {allocation_result.error_message}")
+            print(f"⚠️  Allocation has validation issues: {allocation_result.error_message}")
             
-            # Show detailed allocation information for debugging
+            # Show verification rounds information
+            if hasattr(allocation_result, 'verification_rounds') and allocation_result.verification_rounds > 0:
+                print(f"🔄 Completed {allocation_result.verification_rounds} verification round(s)")
+            
+            # Show validation errors count
+            if hasattr(allocation_result, 'validation_errors') and allocation_result.validation_errors:
+                print(f"📋 Found {len(allocation_result.validation_errors)} validation error(s) - see Excel report for details")
+            
+            # Show detailed allocation information 
             print("\n📊 Current Allocation Details:")
             print("-" * 80)
             print(f"{'Tier':<6} {'Users':<10} {'Tokens/User':<12} {'Total Tokens':<15} {'Category':<20}")
@@ -314,16 +340,11 @@ def main():
             print(f"Target Tokens: 5,000,000")
             print(f"Convergence: {(total_tokens / 5000000) * 100:.1f}%")
             
-            print("\n💡 Suggestions:")
-            print("- Try reducing the minimum allocation amount")
-            print("- Increase the maximum user count")
-            print("- Reduce the number of tiers")
-            print("- Widen the user range (min-users to max-users)")
-            sys.exit(1)
-        
-        logger.info(f"Allocation calculated successfully. Total users: {allocation_result.total_users}, "
-                   f"Total tokens: {allocation_result.total_tokens}")
-        print("✅ Allocation calculated successfully")
+            print("\n💡 Note: Excel report will be generated with validation errors included")
+        else:
+            logger.info(f"Allocation calculated successfully. Total users: {allocation_result.total_users}, "
+                       f"Total tokens: {allocation_result.total_tokens}")
+            print("✅ Allocation calculated successfully")
         
         # Generate Excel report
         print("Generating Excel report...")
@@ -332,11 +353,7 @@ def main():
             filepath = excel_generator.generate_report(allocation_result)
             logger.info(f"Excel report generated successfully: {filepath}")
             print("✅ Excel report generated successfully")
-        except ValueError as e:
-            logger.error(f"Excel generation failed due to invalid data: {str(e)}")
-            print(f"❌ Excel generation failed: {str(e)}")
-            print("The allocation data is invalid for report generation.")
-            sys.exit(1)
+        # ValueError handling removed since we now support invalid allocations
         except PermissionError as e:
             logger.error(f"Excel generation failed due to permission error: {str(e)}")
             print(f"❌ Excel generation failed: Permission denied")

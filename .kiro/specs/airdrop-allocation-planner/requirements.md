@@ -41,15 +41,16 @@ This feature involves creating a Python command-line program that generates stra
 
 ### Requirement 4
 
-**User Story:** As a token project manager, I want the program to distribute the 5,000,000 token allocation strategically across tiers, so that tier 1 gets priority allocation and remaining tiers share equally.
+**User Story:** As a token project manager, I want the program to distribute the 5,000,000 token allocation strategically across tiers with dramatic differences, so that higher tiers receive significantly more tokens per user but have much fewer users.
 
 #### Acceptance Criteria
 
 1. WHEN allocation is calculated THEN the total distributed tokens SHALL be close to 5,000,000 ABC tokens
 2. WHEN tiers are assigned tokens THEN tier 1 SHALL receive a distinct allocation for its 2000 users
-3. WHEN remaining tiers (2-N) are assigned tokens THEN they SHALL receive approximately equal total token allocations
-4. WHEN token amounts are calculated THEN they SHALL be rounded to 1 decimal place for precision
-5. WHEN users are distributed THEN tiers 2-N SHALL have user counts determined by equal token allocation strategy
+3. WHEN remaining tiers (2-N) are assigned tokens THEN higher tier numbers SHALL have dramatically fewer users but significantly more tokens per user
+4. WHEN token amounts are calculated THEN they SHALL use thousand-based numbers (1000, 2000, 5000, 10000, 20000, etc.) and be rounded to 1 decimal place for precision
+5. WHEN users are distributed THEN there SHALL be obvious and substantial differences between each tier, with each higher tier having approximately 50% fewer users than the previous tier
+6. WHEN tokens per user are calculated THEN each higher tier SHALL receive at least 2x more tokens per user than the previous tier
 
 ### Requirement 5
 
@@ -73,8 +74,7 @@ This feature involves creating a Python command-line program that generates stra
 2. WHEN invalid parameters are provided THEN the program SHALL display helpful error messages
 3. WHEN the program runs THEN it SHALL validate all input parameters before processing
 4. WHEN the program completes THEN it SHALL display a summary of the generated allocation plan
-### Req
-uirement 7
+### Requirement 7
 
 **User Story:** As a token project manager, I want the program to use consistent token pricing for valuation calculations, so that I can assess the monetary value of allocations.
 
@@ -84,3 +84,15 @@ uirement 7
 2. WHEN FDV is referenced THEN it SHALL be calculated as $1,000,000,000 (1B tokens × $1.00)
 3. WHEN Est. Value per User is calculated THEN it SHALL be tokens per user × $1.00
 4. WHEN percentage of supply is calculated THEN it SHALL use 1,000,000,000 as the total supply denominator
+
+### Requirement 8
+
+**User Story:** As a token project manager, I want tier allocations to use thousand-based numbers with dramatic differences, so that the tier structure is clear and meaningful for different user segments.
+
+#### Acceptance Criteria
+
+1. WHEN tokens per user are calculated THEN they SHALL use round thousand-based numbers (1000, 2000, 5000, 10000, 20000, 23000, etc.)
+2. WHEN tier structure is created THEN each higher tier SHALL have dramatically more tokens per user (minimum 2x increase)
+3. WHEN tier structure is created THEN each higher tier SHALL have significantly fewer users (approximately 50% reduction)
+4. WHEN allocation is distributed THEN the differences between tiers SHALL be obvious and substantial
+5. WHEN user counts are calculated THEN they SHALL also prefer thousand-based numbers where possible (1000, 2000, 3000, 5000, etc.)

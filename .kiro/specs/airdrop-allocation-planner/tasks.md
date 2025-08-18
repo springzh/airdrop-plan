@@ -67,3 +67,31 @@
   - Create main entry point script for command-line execution
   - Add example command-line usage and sample output files
   - _Requirements: 6.1, 6.4_
+
+- [x] 11. Implement dramatic tier differences with thousand-based numbers
+  - Modify allocation engine to use thousand-based token amounts (1000, 2000, 5000, 10000, 20000, 23000, etc.)
+  - Update tier distribution algorithm to ensure each higher tier has at least 2x more tokens per user
+  - Implement ~50% user reduction for each higher tier to create dramatic differences
+  - Add thousand-based number rounding utility functions
+  - _Requirements: 4.3, 4.5, 4.6, 8.1, 8.2, 8.3, 8.5_
+
+- [ ] 12. Update validation logic for new tier structure requirements
+  - Modify constraint validation to verify dramatic differences between tiers (minimum 2x token increase)
+  - Add validation for thousand-based numbers in token amounts and user counts
+  - Update error messages to guide users toward thousand-based parameter choices
+  - Ensure tier structure maintains obvious and substantial differences
+  - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5_
+
+- [ ] 13. Update test suite for dramatic tier differences
+  - Modify existing allocation engine tests to expect thousand-based numbers
+  - Add tests specifically for dramatic tier differences (2x token increases, 50% user reductions)
+  - Update test data to use thousand-based examples (1000, 2000, 5000, etc.)
+  - Create edge case tests for thousand-based rounding scenarios
+  - _Requirements: 4.3, 4.5, 4.6, 8.1, 8.2, 8.3_
+
+- [ ] 14. Update examples and documentation for new tier structure
+  - Modify README.md examples to showcase dramatic tier differences
+  - Update CLI help text to mention thousand-based number preferences
+  - Add example outputs showing the new tier structure with obvious differences
+  - Update EXAMPLES.md with thousand-based scenarios
+  - _Requirements: 8.4, 8.5_
